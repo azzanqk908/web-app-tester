@@ -1,0 +1,9 @@
+node_modules
+.next
+data
+*.log
+.git
+.env
+.env.local
+__pycache__
+*.pyc

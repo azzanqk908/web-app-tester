@@ -1,0 +1,23 @@
+# Local secrets + generated state — never commit
+.env
+data/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+*.log
+.npm/
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
