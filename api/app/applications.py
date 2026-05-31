@@ -19,7 +19,7 @@ from typing import List, Optional
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 
-from . import crypto, db, netguard
+from . import crypto, db, netguard, uploads
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 APPS_DIR = DATA_DIR / "applications"
@@ -37,10 +37,6 @@ def _slugify(text: str, default: str = "app") -> str:
 
 def _new_app_id(name: str) -> str:
     return f"{_slugify(name)}-{secrets.token_hex(4)}"
-
-
-def _safe_filename(name: str) -> str:
-    return re.sub(r"[^A-Za-z0-9._-]", "_", name)
 
 
 def _now_iso() -> str:
@@ -203,23 +199,11 @@ async def create_application(
         if not roles[-1].password:
             raise HTTPException(status_code=400, detail="every role needs a password on create")
 
+    uploads.check_count(docs)
     app_id = _new_app_id(name)
     app_dir = APPS_DIR / app_id
     docs_dir = app_dir / "docs"
-    docs_dir.mkdir(parents=True, exist_ok=True)
-
-    saved_docs: list[tuple[str, str, int]] = []
-    for f in docs:
-        if not f.filename:
-            continue
-        stored = _safe_filename(f.filename)
-        out_path = docs_dir / stored
-        size = 0
-        with out_path.open("wb") as fh:
-            while chunk := await f.read(1 << 20):
-                fh.write(chunk)
-                size += len(chunk)
-        saved_docs.append((f.filename, str(out_path), size))
+    saved_docs = await uploads.save_documents(docs, docs_dir)
 
     with db.connect() as conn:
         conn.execute(
@@ -240,14 +224,14 @@ async def create_application(
                     crypto.encrypt(role.password or ""),
                 ),
             )
-        for filename, stored_path, size in saved_docs:
+        for d in saved_docs:
             conn.execute(
                 """
                 INSERT INTO application_docs
                   (application_id, filename, stored_path, size_bytes)
                 VALUES (?, ?, ?, ?)
                 """,
-                (app_id, filename, stored_path, size),
+                (app_id, d["name"], d["path"], d["size"]),
             )
         return _load_detail(conn, app_id)
 
@@ -348,22 +332,27 @@ async def update_application(
                     Path(row["stored_path"]).unlink(missing_ok=True)
                     conn.execute("DELETE FROM application_docs WHERE id = ?", (doc_id,))
 
+        # Cap the total doc count after this update (already-deleted docs above
+        # are no longer counted), then stream the new ones with size limits.
+        existing_count = conn.execute(
+            "SELECT COUNT(*) AS c FROM application_docs WHERE application_id = ?",
+            (app_id,),
+        ).fetchone()["c"]
+        new_count = len([f for f in docs if f and f.filename])
+        if existing_count + new_count > uploads.MAX_DOCS:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"too many documents: {existing_count + new_count} "
+                    f"(max {uploads.MAX_DOCS})"
+                ),
+            )
         docs_dir = APPS_DIR / app_id / "docs"
-        docs_dir.mkdir(parents=True, exist_ok=True)
-        for f in docs:
-            if not f.filename:
-                continue
-            stored = _safe_filename(f.filename)
-            out_path = docs_dir / stored
-            size = 0
-            with out_path.open("wb") as fh:
-                while chunk := await f.read(1 << 20):
-                    fh.write(chunk)
-                    size += len(chunk)
+        for d in await uploads.save_documents(docs, docs_dir):
             conn.execute(
                 "INSERT INTO application_docs (application_id, filename, stored_path, size_bytes) "
                 "VALUES (?, ?, ?, ?)",
-                (app_id, f.filename, str(out_path), size),
+                (app_id, d["name"], d["path"], d["size"]),
             )
 
         conn.execute("UPDATE applications SET updated_at = ? WHERE id = ?",

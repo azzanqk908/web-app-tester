@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
-from . import crypto, db, netguard
+from . import crypto, db, netguard, uploads
 from .api_key import get_api_key
 from .applications import snapshot_for_job
 
@@ -345,21 +345,14 @@ async def submit_job(
             raise HTTPException(status_code=400, detail=f"role missing fields: {entry}")
         roles.append({"label": label, "username": username, "password": password})
 
+    # Reject oversized / over-count uploads before streaming to disk.
+    uploads.check_count(docs)
+
     # Mint the job id ONCE and reuse it for both the docs dir and the job row,
     # so uploaded docs live under the same id the retention sweep deletes.
     job_id = _new_job_id(title)
     docs_dir = RUNS_DIR / job_id / "docs"
-    docs_dir.mkdir(parents=True, exist_ok=True)
-    docs_meta = []
-    for f in docs:
-        if not f.filename:
-            continue
-        safe = re.sub(r"[^A-Za-z0-9._-]", "_", f.filename)
-        out_path = docs_dir / safe
-        with out_path.open("wb") as fh:
-            while chunk := await f.read(1 << 20):
-                fh.write(chunk)
-        docs_meta.append({"name": f.filename, "path": str(out_path)})
+    docs_meta = await uploads.save_documents(docs, docs_dir)
 
     return _spawn(
         title=title, target_url=target_url,
