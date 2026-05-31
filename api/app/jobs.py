@@ -267,6 +267,7 @@ def _spawn(
     api_key: str,
     model: str,
     application_id: Optional[str] = None,
+    job_id: Optional[str] = None,
 ) -> JobSummary:
     if not target_url.startswith(("http://", "https://")):
         raise HTTPException(status_code=400, detail="target_url must start with http(s)://")
@@ -284,7 +285,9 @@ def _spawn(
             detail="needs a brief on the application or test notes for this run — tell Claude what to look at",
         )
 
-    job_id = _new_job_id(title)
+    # Reuse the id the caller already minted (e.g. submit_job, which stored
+    # uploaded docs under it) so the docs dir and the job row never diverge.
+    job_id = job_id or _new_job_id(title)
     with db.connect() as conn:
         conn.execute(
             """
@@ -342,8 +345,10 @@ async def submit_job(
             raise HTTPException(status_code=400, detail=f"role missing fields: {entry}")
         roles.append({"label": label, "username": username, "password": password})
 
-    job_id_placeholder = _new_job_id(title)
-    docs_dir = RUNS_DIR / job_id_placeholder / "docs"
+    # Mint the job id ONCE and reuse it for both the docs dir and the job row,
+    # so uploaded docs live under the same id the retention sweep deletes.
+    job_id = _new_job_id(title)
+    docs_dir = RUNS_DIR / job_id / "docs"
     docs_dir.mkdir(parents=True, exist_ok=True)
     docs_meta = []
     for f in docs:
@@ -361,6 +366,7 @@ async def submit_job(
         brief=brief, test_notes=test_notes,
         roles=roles, docs_meta=docs_meta,
         api_key=api_key, model=model,
+        job_id=job_id,
     )
 
 
