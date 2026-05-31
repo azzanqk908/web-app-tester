@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
-from . import crypto, db
+from . import crypto, db, netguard
 from .api_key import get_api_key
 from .applications import snapshot_for_job
 
@@ -270,6 +270,10 @@ def _spawn(
 ) -> JobSummary:
     if not target_url.startswith(("http://", "https://")):
         raise HTTPException(status_code=400, detail="target_url must start with http(s)://")
+    try:
+        netguard.assert_public_url(target_url)
+    except netguard.BlockedTargetError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     if not roles:
         raise HTTPException(status_code=400, detail="at least one role required")
     if len(roles) > 10:

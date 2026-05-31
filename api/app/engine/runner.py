@@ -14,7 +14,7 @@ from typing import Any, Optional
 
 from playwright.async_api import Browser, Page, async_playwright
 
-from .. import db
+from .. import db, netguard
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 RUNS_DIR = DATA_DIR / "runs"
@@ -316,6 +316,7 @@ async def run_role(
     run_dir.mkdir(parents=True, exist_ok=True)
 
     context = await browser.new_context(viewport={"width": 1440, "height": 1100})
+    await netguard.install_guard(context)
     page = await context.new_page()
     role_result: dict[str, Any] = {
         "label": label, "username": role["username"], "captures": [],
@@ -341,7 +342,11 @@ async def run_role(
         # Visit each route
         for route in sorted(all_routes):
             try:
-                await page.goto(_absolute(target_url, route), wait_until="networkidle", timeout=PAGE_TIMEOUT_MS)
+                dest = _absolute(target_url, route)
+                # Re-validate the resolved destination before navigating; a
+                # sidebar href could point off-origin or at an internal host.
+                await netguard.assert_public_url_async(dest)
+                await page.goto(dest, wait_until="networkidle", timeout=PAGE_TIMEOUT_MS)
                 await asyncio.sleep(1.5)
                 final = page.url
                 body = ""
@@ -434,6 +439,7 @@ async def run_all_roles(job_id: str, target_url: str, roles: list[dict], emit,
             # Pass 1: discover routes from each role's sidebar.
             for idx, role in enumerate(roles):
                 ctx = await browser.new_context(viewport={"width": 1440, "height": 1100})
+                await netguard.install_guard(ctx)
                 page = await ctx.new_page()
                 try:
                     emit("discovery.start", {"label": role["label"]})

@@ -19,7 +19,7 @@ from typing import List, Optional
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 
-from . import crypto, db
+from . import crypto, db, netguard
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 APPS_DIR = DATA_DIR / "applications"
@@ -182,6 +182,10 @@ async def create_application(
     if not target_url.startswith(("http://", "https://")):
         raise HTTPException(status_code=400, detail="target_url must start with http(s)://")
     try:
+        netguard.assert_public_url(target_url)
+    except netguard.BlockedTargetError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    try:
         raw_roles = json.loads(roles_json)
     except json.JSONDecodeError:
         raise HTTPException(status_code=400, detail="roles_json must be valid JSON")
@@ -267,6 +271,10 @@ async def update_application(
         if target_url is not None:
             if not target_url.startswith(("http://", "https://")):
                 raise HTTPException(status_code=400, detail="target_url must start with http(s)://")
+            try:
+                netguard.assert_public_url(target_url)
+            except netguard.BlockedTargetError as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
             fields["target_url"] = target_url.strip()
         if brief is not None:
             fields["brief"] = brief.strip() or None
