@@ -115,9 +115,14 @@ default model, or per-job from the Application page.
 - All state lives in `./data/` (mounted into the API container).
 - Jobs auto-purge after `RETENTION_DAYS` (default 30 — change in
   `docker-compose.yml`).
-- Role passwords + the per-job API key are Fernet-encrypted with a key
-  derived from `SESSION_SECRET`. If you lose the secret you lose access
-  to existing stored credentials.
+- Role passwords + the per-job API key are Fernet-encrypted with a
+  **scrypt**-derived key from `SESSION_SECRET`. If you lose the secret you
+  lose access to existing stored credentials.
+- **Keep `SESSION_SECRET` off the data volume.** It is the key that decrypts
+  everything in `./data`; set it via the environment / `.env`, never write it
+  into the mounted data directory. Data written under the previous SHA-256
+  derivation still decrypts (a MultiFernet keeps the legacy key) and upgrades
+  to scrypt the next time it's re-saved, so no password re-entry is needed.
 
 ## Gotchas
 
