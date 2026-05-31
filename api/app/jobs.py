@@ -30,6 +30,10 @@ REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
 DEFAULT_MODEL = os.environ.get("DEFAULT_MODEL", "claude-sonnet-4-6")
 
+# Cap on jobs that are queued or running at once. Each running job drives a
+# headless Chromium, so an unbounded backlog is a resource-exhaustion vector.
+MAX_QUEUED_JOBS = int(os.environ.get("MAX_QUEUED_JOBS", "20"))
+
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
@@ -113,6 +117,23 @@ def job_api_key(job_id: str) -> Optional[str]:
         return crypto.decrypt(row["api_key_enc"])
     except Exception:
         return None
+
+
+def _enforce_queue_cap() -> None:
+    """Reject new work when too many jobs are already queued/running so a
+    caller can't spawn unbounded browsers."""
+    with db.connect() as conn:
+        active = conn.execute(
+            "SELECT COUNT(*) AS c FROM jobs WHERE status IN ('queued', 'running')"
+        ).fetchone()["c"]
+    if active >= MAX_QUEUED_JOBS:
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                f"too many jobs in flight ({active}/{MAX_QUEUED_JOBS}); "
+                "wait for some to finish before submitting more"
+            ),
+        )
 
 
 def clear_job_api_key(job_id: str) -> None:
@@ -284,6 +305,7 @@ def _spawn(
             status_code=400,
             detail="needs a brief on the application or test notes for this run — tell Claude what to look at",
         )
+    _enforce_queue_cap()
 
     # Reuse the id the caller already minted (e.g. submit_job, which stored
     # uploaded docs under it) so the docs dir and the job row never diverge.
@@ -431,6 +453,7 @@ def retry_analysis(
         raise HTTPException(status_code=404, detail="job not found")
     if row["status"] != "failed":
         raise HTTPException(status_code=400, detail="only failed jobs can be retried")
+    _enforce_queue_cap()
     summary_path = RUNS_DIR / job_id / "capture-summary.json"
     if not summary_path.exists():
         raise HTTPException(status_code=400, detail="no capture data on disk — capture phase did not complete")
