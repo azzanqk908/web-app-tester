@@ -43,9 +43,17 @@ Two containers, both behind a single `docker compose up`.
 - **API key** lives in `localStorage`, forwarded as
   `X-Anthropic-API-Key` on every request that needs it.
 - **Role passwords + the job's API key** are encrypted at rest with a
-  per-deployment `SESSION_SECRET` (Fernet over SHA-256 of the secret).
-- **No login wall.** If you need access control, put this behind your own
+  per-deployment `SESSION_SECRET` (Fernet with a scrypt-derived key).
+- **Optional app-level auth.** Set `ACCESS_TOKEN` and every API request must
+  carry it (`X-Access-Token` header, or `?access_token=…` on direct PDF /
+  report links — paste the same value into Settings). Leave it unset to keep
+  the API open and put the deployment behind your own access proxy
   (Cloudflare Access, Tailscale, nginx basic auth, etc.).
+- **SSRF guard.** The headless browser is blocked from loopback / link-local /
+  private network ranges (after DNS resolution, redirects included). Set
+  `ALLOW_PRIVATE_TARGETS=true` to audit apps on private addresses.
+- **API port** is bound to `127.0.0.1` on the host; only the web UI port is
+  reachable externally.
 
 ## Quickstart
 
@@ -107,9 +115,19 @@ default model, or per-job from the Application page.
 - All state lives in `./data/` (mounted into the API container).
 - Jobs auto-purge after `RETENTION_DAYS` (default 30 — change in
   `docker-compose.yml`).
-- Role passwords + the per-job API key are Fernet-encrypted with a key
-  derived from `SESSION_SECRET`. If you lose the secret you lose access
-  to existing stored credentials.
+- **Saved Applications (and their stored role passwords) are kept until you
+  delete them** — by design, since they're reusable test templates. Deleting
+  an Application removes its credentials and docs. There is intentionally no
+  time-based expiry for saved credentials; if you want one, see the note in
+  `api/app/cleanup.py`.
+- Role passwords + the per-job API key are Fernet-encrypted with a
+  **scrypt**-derived key from `SESSION_SECRET`. If you lose the secret you
+  lose access to existing stored credentials.
+- **Keep `SESSION_SECRET` off the data volume.** It is the key that decrypts
+  everything in `./data`; set it via the environment / `.env`, never write it
+  into the mounted data directory. Data written under the previous SHA-256
+  derivation still decrypts (a MultiFernet keeps the legacy key) and upgrades
+  to scrypt the next time it's re-saved, so no password re-entry is needed.
 
 ## Gotchas
 

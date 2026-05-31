@@ -4,7 +4,9 @@
 // queued jobs, encrypted on the job row until the job finishes).
 
 export const API_KEY_STORAGE = "anthropic_api_key";
+export const ACCESS_TOKEN_STORAGE = "access_token";
 const HEADER_NAME = "X-Anthropic-API-Key";
+const ACCESS_HEADER_NAME = "X-Access-Token";
 
 export function getStoredApiKey(): string | null {
   if (typeof window === "undefined") return null;
@@ -22,10 +24,38 @@ export function clearStoredApiKey(): void {
   window.localStorage.removeItem(API_KEY_STORAGE);
 }
 
+export function getStoredAccessToken(): string | null {
+  if (typeof window === "undefined") return null;
+  const v = window.localStorage.getItem(ACCESS_TOKEN_STORAGE);
+  return v ? v.trim() : null;
+}
+
+export function setStoredAccessToken(token: string): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(ACCESS_TOKEN_STORAGE, token.trim());
+}
+
+export function clearStoredAccessToken(): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.removeItem(ACCESS_TOKEN_STORAGE);
+}
+
 function authHeaders(extra?: HeadersInit): HeadersInit {
   const key = getStoredApiKey();
-  const base: Record<string, string> = key ? { [HEADER_NAME]: key } : {};
+  const token = getStoredAccessToken();
+  const base: Record<string, string> = {};
+  if (key) base[HEADER_NAME] = key;
+  if (token) base[ACCESS_HEADER_NAME] = token;
   return { ...base, ...(extra as Record<string, string> | undefined) };
+}
+
+// Direct browser navigations (PDF download, SSE stream, screenshots) can't
+// carry the access-token header, so the token rides as a query param instead.
+function withAccessToken(path: string): string {
+  const token = getStoredAccessToken();
+  if (!token) return path;
+  const sep = path.includes("?") ? "&" : "?";
+  return `${path}${sep}access_token=${encodeURIComponent(token)}`;
 }
 
 export type JobSummary = {
@@ -142,10 +172,10 @@ export const api = {
     );
   },
   pdfUrl(jobId: string) {
-    return `/api/jobs/${jobId}/pdf`;
+    return withAccessToken(`/api/jobs/${jobId}/pdf`);
   },
   streamUrl(jobId: string) {
-    return `/api/jobs/${jobId}/stream`;
+    return withAccessToken(`/api/jobs/${jobId}/stream`);
   },
   async listEvents(jobId: string, afterId = 0) {
     return asJson<JobEvent[]>(

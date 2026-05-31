@@ -34,6 +34,11 @@ API_PORT=${API_PORT_VAL}
 DEFAULT_MODEL=${DEFAULT_MODEL_VAL}
 EOF
 
+# The API container runs as a non-root user (uid 1000). Create the data dir as
+# the host user up front so the bind mount is writable, instead of letting
+# Docker create it root-owned on first run.
+mkdir -p data
+
 echo "Web UI will be at: http://localhost:${WEB_PORT_VAL}"
 echo "Default model:    ${DEFAULT_MODEL_VAL}"
 echo

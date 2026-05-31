@@ -4,9 +4,10 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 
 from . import applications, chat, db, jobs, worker
+from .auth import require_access
 from .cleanup import retention_loop
 
 
@@ -27,9 +28,14 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="web-app-tester", version="0.1.0", lifespan=lifespan)
-app.include_router(applications.router)
-app.include_router(jobs.router)
-app.include_router(chat.router)
+
+# One consistent gate across the whole API surface. Applied at include time so
+# no route — read or write — can be added later without it. `/api/health`
+# stays open below for the container healthcheck.
+_guard = [Depends(require_access)]
+app.include_router(applications.router, dependencies=_guard)
+app.include_router(jobs.router, dependencies=_guard)
+app.include_router(chat.router, dependencies=_guard)
 
 
 @app.get("/api/health")

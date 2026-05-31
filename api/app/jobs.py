@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
-from . import crypto, db
+from . import crypto, db, netguard, uploads
 from .api_key import get_api_key
 from .applications import snapshot_for_job
 
@@ -29,6 +29,10 @@ RUNS_DIR.mkdir(parents=True, exist_ok=True)
 REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
 DEFAULT_MODEL = os.environ.get("DEFAULT_MODEL", "claude-sonnet-4-6")
+
+# Cap on jobs that are queued or running at once. Each running job drives a
+# headless Chromium, so an unbounded backlog is a resource-exhaustion vector.
+MAX_QUEUED_JOBS = int(os.environ.get("MAX_QUEUED_JOBS", "20"))
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 
@@ -113,6 +117,23 @@ def job_api_key(job_id: str) -> Optional[str]:
         return crypto.decrypt(row["api_key_enc"])
     except Exception:
         return None
+
+
+def _enforce_queue_cap() -> None:
+    """Reject new work when too many jobs are already queued/running so a
+    caller can't spawn unbounded browsers."""
+    with db.connect() as conn:
+        active = conn.execute(
+            "SELECT COUNT(*) AS c FROM jobs WHERE status IN ('queued', 'running')"
+        ).fetchone()["c"]
+    if active >= MAX_QUEUED_JOBS:
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                f"too many jobs in flight ({active}/{MAX_QUEUED_JOBS}); "
+                "wait for some to finish before submitting more"
+            ),
+        )
 
 
 def clear_job_api_key(job_id: str) -> None:
@@ -250,7 +271,13 @@ def download_pdf(job_id: str):
 def get_screenshot(job_id: str, name: str):
     if "/" in name or ".." in name:
         raise HTTPException(status_code=400, detail="invalid name")
-    path = RUNS_DIR / job_id / "screenshots" / name
+    # Resolve the final path and confirm it stays inside RUNS_DIR — defends
+    # against a crafted job_id (e.g. "..") escaping the screenshots tree, not
+    # just the `name` component.
+    runs_root = RUNS_DIR.resolve()
+    path = (RUNS_DIR / job_id / "screenshots" / name).resolve()
+    if not path.is_relative_to(runs_root):
+        raise HTTPException(status_code=400, detail="invalid path")
     if not path.exists():
         raise HTTPException(status_code=404, detail="screenshot not found")
     return FileResponse(path, media_type="image/png")
@@ -267,9 +294,14 @@ def _spawn(
     api_key: str,
     model: str,
     application_id: Optional[str] = None,
+    job_id: Optional[str] = None,
 ) -> JobSummary:
     if not target_url.startswith(("http://", "https://")):
         raise HTTPException(status_code=400, detail="target_url must start with http(s)://")
+    try:
+        netguard.assert_public_url(target_url)
+    except netguard.BlockedTargetError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     if not roles:
         raise HTTPException(status_code=400, detail="at least one role required")
     if len(roles) > 10:
@@ -279,8 +311,11 @@ def _spawn(
             status_code=400,
             detail="needs a brief on the application or test notes for this run — tell Claude what to look at",
         )
+    _enforce_queue_cap()
 
-    job_id = _new_job_id(title)
+    # Reuse the id the caller already minted (e.g. submit_job, which stored
+    # uploaded docs under it) so the docs dir and the job row never diverge.
+    job_id = job_id or _new_job_id(title)
     with db.connect() as conn:
         conn.execute(
             """
@@ -338,25 +373,21 @@ async def submit_job(
             raise HTTPException(status_code=400, detail=f"role missing fields: {entry}")
         roles.append({"label": label, "username": username, "password": password})
 
-    job_id_placeholder = _new_job_id(title)
-    docs_dir = RUNS_DIR / job_id_placeholder / "docs"
-    docs_dir.mkdir(parents=True, exist_ok=True)
-    docs_meta = []
-    for f in docs:
-        if not f.filename:
-            continue
-        safe = re.sub(r"[^A-Za-z0-9._-]", "_", f.filename)
-        out_path = docs_dir / safe
-        with out_path.open("wb") as fh:
-            while chunk := await f.read(1 << 20):
-                fh.write(chunk)
-        docs_meta.append({"name": f.filename, "path": str(out_path)})
+    # Reject oversized / over-count uploads before streaming to disk.
+    uploads.check_count(docs)
+
+    # Mint the job id ONCE and reuse it for both the docs dir and the job row,
+    # so uploaded docs live under the same id the retention sweep deletes.
+    job_id = _new_job_id(title)
+    docs_dir = RUNS_DIR / job_id / "docs"
+    docs_meta = await uploads.save_documents(docs, docs_dir)
 
     return _spawn(
         title=title, target_url=target_url,
         brief=brief, test_notes=test_notes,
         roles=roles, docs_meta=docs_meta,
         api_key=api_key, model=model,
+        job_id=job_id,
     )
 
 
@@ -428,6 +459,7 @@ def retry_analysis(
         raise HTTPException(status_code=404, detail="job not found")
     if row["status"] != "failed":
         raise HTTPException(status_code=400, detail="only failed jobs can be retried")
+    _enforce_queue_cap()
     summary_path = RUNS_DIR / job_id / "capture-summary.json"
     if not summary_path.exists():
         raise HTTPException(status_code=400, detail="no capture data on disk — capture phase did not complete")

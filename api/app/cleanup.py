@@ -1,4 +1,21 @@
-"""Periodic retention sweep — deletes jobs + artefacts older than RETENTION_DAYS."""
+"""Periodic retention sweep — deletes jobs + artefacts older than RETENTION_DAYS.
+
+Scope, by deliberate design:
+
+  * **Jobs** are ephemeral run artefacts (screenshots, captures, the per-job
+    API key, the PDF). They are swept here after RETENTION_DAYS. The per-job
+    API key is additionally wiped the moment a job finishes (see
+    orchestrator.clear_job_api_key), so it never waits for this sweep.
+
+  * **Applications** (saved targets + their role credentials and docs) are NOT
+    auto-expired. They are reusable templates the operator created on purpose
+    to re-run reviews; silently deleting them — and the stored passwords — would
+    break the feature. The role passwords are encrypted at rest (scrypt-derived
+    Fernet key, see crypto.py) and are removed only when the operator deletes
+    the application (DELETE /api/applications/{id}, which also rmtrees its docs).
+    If you want time-based expiry of saved credentials, add it explicitly here
+    against the `applications` table — it is intentionally absent today.
+"""
 from __future__ import annotations
 
 import asyncio

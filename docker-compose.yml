@@ -8,12 +8,26 @@ services:
       DATA_DIR: /data
       SESSION_SECRET: ${SESSION_SECRET}
       DEFAULT_MODEL: ${DEFAULT_MODEL:-claude-sonnet-4-6}
+      # Optional shared access token. When set, every API request must carry it
+      # (X-Access-Token header or ?access_token=…). Leave blank to keep the API
+      # open and rely on your own access proxy.
+      ACCESS_TOKEN: ${ACCESS_TOKEN:-}
+      # Set true to allow auditing apps on private/loopback addresses (disables
+      # SSRF range checks). Off by default.
+      ALLOW_PRIVATE_TARGETS: ${ALLOW_PRIVATE_TARGETS:-}
       MAX_PARALLEL_JOBS: "3"
       RETENTION_DAYS: "30"
+      MAX_QUEUED_JOBS: "20"
+      MAX_UPLOAD_DOCS: "20"
+      MAX_UPLOAD_FILE_MB: "25"
+      MAX_UPLOAD_TOTAL_MB: "100"
     volumes:
       - ./data:/data
     ports:
-      - "${API_PORT:-8765}:8000"
+      # Bind to loopback only — the web container reaches the API over the
+      # compose network (http://api:8000), so the host port never needs to be
+      # exposed on the external interface.
+      - "127.0.0.1:${API_PORT:-8765}:8000"
     expose: ["8000"]
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-keep-alive", "75"]
     healthcheck:

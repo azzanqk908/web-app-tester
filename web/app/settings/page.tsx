@@ -1,7 +1,14 @@
 "use client";
 import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
-import { clearStoredApiKey, getStoredApiKey, setStoredApiKey } from "@/lib/api";
+import {
+  clearStoredAccessToken,
+  clearStoredApiKey,
+  getStoredAccessToken,
+  getStoredApiKey,
+  setStoredAccessToken,
+  setStoredApiKey,
+} from "@/lib/api";
 
 function masked(key: string): string {
   if (key.length < 14) return key;
@@ -14,9 +21,35 @@ export default function SettingsPage() {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [token, setToken] = useState("");
+  const [existingToken, setExistingToken] = useState<string | null>(null);
+  const [tokenSaved, setTokenSaved] = useState(false);
+
   useEffect(() => {
     setExisting(getStoredApiKey());
+    setExistingToken(getStoredAccessToken());
   }, []);
+
+  function saveToken() {
+    const trimmed = token.trim();
+    if (!trimmed) {
+      clearStoredAccessToken();
+      setExistingToken(null);
+      setToken("");
+      return;
+    }
+    setStoredAccessToken(trimmed);
+    setExistingToken(trimmed);
+    setToken("");
+    setTokenSaved(true);
+    setTimeout(() => setTokenSaved(false), 2500);
+  }
+
+  function clearToken() {
+    clearStoredAccessToken();
+    setExistingToken(null);
+    setToken("");
+  }
 
   function save() {
     setError(null);
@@ -91,14 +124,57 @@ export default function SettingsPage() {
         </div>
       </div>
 
+      <div className="card p-6 mt-6 space-y-5 max-w-2xl">
+        <div>
+          <h2 className="font-semibold text-slate-900">Access token</h2>
+          <p className="text-sm text-slate-500 mt-1">
+            If the server has <code className="bg-slate-100 px-1.5 py-0.5 rounded">ACCESS_TOKEN</code> set,
+            paste the same value here. It is sent with every request (and on
+            PDF / report links) so this browser can reach the API. Leave blank
+            if the server has no token configured. Stored only in this
+            browser&apos;s localStorage.
+          </p>
+        </div>
+
+        {existingToken && (
+          <div className="bg-slate-50 border border-slate-200 rounded-md px-3 py-2 text-sm flex items-center justify-between">
+            <span className="font-mono text-slate-700">{masked(existingToken)}</span>
+            <button onClick={clearToken} className="text-xs text-red-600 hover:underline">
+              Remove
+            </button>
+          </div>
+        )}
+
+        <div>
+          <label className="label">{existingToken ? "Replace token" : "Access token"}</label>
+          <input
+            type="password"
+            placeholder="paste ACCESS_TOKEN value"
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </div>
+
+        {tokenSaved && <div className="text-sm text-green-700">Saved ✓</div>}
+
+        <div className="flex gap-2">
+          <button onClick={saveToken} className="btn btn-primary">
+            {existingToken ? "Update token" : "Save token"}
+          </button>
+        </div>
+      </div>
+
       <div className="card p-6 mt-6 max-w-2xl">
         <h2 className="font-semibold text-slate-900 mb-2">About this instance</h2>
         <p className="text-sm text-slate-500">
           This is a self-hosted deployment of <code className="bg-slate-100 px-1.5 py-0.5 rounded">web-app-tester</code>.
-          There is no built-in user auth — if you need access control, put the
-          deployment behind your own (Cloudflare Access, Tailscale, nginx basic
-          auth, etc.). Everyone who can reach this page can see all
-          applications, jobs, and reports.
+          App-level auth is optional: set <code className="bg-slate-100 px-1.5 py-0.5 rounded">ACCESS_TOKEN</code> on
+          the server to require the token above on every request. If you leave
+          it unset, anyone who can reach this page can see all applications,
+          jobs, and reports — in that case put the deployment behind your own
+          access proxy (Cloudflare Access, Tailscale, nginx basic auth, etc.).
         </p>
       </div>
     </AppShell>
