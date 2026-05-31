@@ -43,9 +43,17 @@ Two containers, both behind a single `docker compose up`.
 - **API key** lives in `localStorage`, forwarded as
   `X-Anthropic-API-Key` on every request that needs it.
 - **Role passwords + the job's API key** are encrypted at rest with a
-  per-deployment `SESSION_SECRET` (Fernet over SHA-256 of the secret).
-- **No login wall.** If you need access control, put this behind your own
+  per-deployment `SESSION_SECRET` (Fernet with a scrypt-derived key).
+- **Optional app-level auth.** Set `ACCESS_TOKEN` and every API request must
+  carry it (`X-Access-Token` header, or `?access_token=…` on direct PDF /
+  report links — paste the same value into Settings). Leave it unset to keep
+  the API open and put the deployment behind your own access proxy
   (Cloudflare Access, Tailscale, nginx basic auth, etc.).
+- **SSRF guard.** The headless browser is blocked from loopback / link-local /
+  private network ranges (after DNS resolution, redirects included). Set
+  `ALLOW_PRIVATE_TARGETS=true` to audit apps on private addresses.
+- **API port** is bound to `127.0.0.1` on the host; only the web UI port is
+  reachable externally.
 
 ## Quickstart
 
