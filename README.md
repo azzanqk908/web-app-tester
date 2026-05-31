@@ -115,6 +115,11 @@ default model, or per-job from the Application page.
 - All state lives in `./data/` (mounted into the API container).
 - Jobs auto-purge after `RETENTION_DAYS` (default 30 — change in
   `docker-compose.yml`).
+- **Saved Applications (and their stored role passwords) are kept until you
+  delete them** — by design, since they're reusable test templates. Deleting
+  an Application removes its credentials and docs. There is intentionally no
+  time-based expiry for saved credentials; if you want one, see the note in
+  `api/app/cleanup.py`.
 - Role passwords + the per-job API key are Fernet-encrypted with a
   **scrypt**-derived key from `SESSION_SECRET`. If you lose the secret you
   lose access to existing stored credentials.
