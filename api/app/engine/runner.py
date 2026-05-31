@@ -434,7 +434,12 @@ async def run_all_roles(job_id: str, target_url: str, roles: list[dict], emit,
 
     discovered_routes: set[str] = set()
     async with async_playwright() as pw:
-        browser = await pw.chromium.launch()
+        # --no-sandbox: Chromium's setuid sandbox can't initialise as an
+        # unprivileged container user; the container is the isolation boundary.
+        # --disable-dev-shm-usage: avoid crashes from the small default /dev/shm.
+        browser = await pw.chromium.launch(
+            args=["--no-sandbox", "--disable-dev-shm-usage"]
+        )
         try:
             # Pass 1: discover routes from each role's sidebar.
             for idx, role in enumerate(roles):
