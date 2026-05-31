@@ -271,7 +271,13 @@ def download_pdf(job_id: str):
 def get_screenshot(job_id: str, name: str):
     if "/" in name or ".." in name:
         raise HTTPException(status_code=400, detail="invalid name")
-    path = RUNS_DIR / job_id / "screenshots" / name
+    # Resolve the final path and confirm it stays inside RUNS_DIR — defends
+    # against a crafted job_id (e.g. "..") escaping the screenshots tree, not
+    # just the `name` component.
+    runs_root = RUNS_DIR.resolve()
+    path = (RUNS_DIR / job_id / "screenshots" / name).resolve()
+    if not path.is_relative_to(runs_root):
+        raise HTTPException(status_code=400, detail="invalid path")
     if not path.exists():
         raise HTTPException(status_code=404, detail="screenshot not found")
     return FileResponse(path, media_type="image/png")
