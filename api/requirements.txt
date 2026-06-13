@@ -2,7 +2,7 @@
 # playwright is held at 1.55.0 to match the browser build in the base image.
 fastapi==0.136.3
 uvicorn[standard]==0.34.0
-python-multipart==0.0.29
+python-multipart==0.0.32
 pydantic==2.13.4
 playwright==1.55.0
 reportlab==4.2.5
